@@ -1,0 +1,12 @@
+services:
+  immich-telegram-sync:
+    build: .
+    container_name: immich-telegram-sync
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TELEGRAM_API_BASE_URL: https://api.telegram.org/bot
+      TELEGRAM_FILE_BASE_URL: https://api.telegram.org/file/bot
+    volumes:
+      - ./data:/app/data
+      - ./tmp:/app/tmp

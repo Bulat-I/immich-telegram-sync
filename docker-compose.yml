@@ -1,0 +1,29 @@
+services:
+  immich-telegram-sync:
+    build: .
+    container_name: immich-telegram-sync
+    restart: unless-stopped
+    env_file: .env
+    devices:
+      - /dev/dri:/dev/dri
+    volumes:
+      - ./data:/app/data
+      - ./tmp:/app/tmp
+    depends_on:
+      - telegram-bot-api
+
+  telegram-bot-api:
+    image: aiogram/telegram-bot-api:latest
+    container_name: telegram-bot-api
+    restart: unless-stopped
+    env_file: .env
+    command:
+      - "--api-id=${TELEGRAM_API_ID}"
+      - "--api-hash=${TELEGRAM_API_HASH}"
+      - "--http-port=8081"
+      - "--dir=/var/lib/telegram-bot-api"
+      - "--local"
+    volumes:
+      - ./data/telegram-bot-api:/var/lib/telegram-bot-api
+    ports:
+      - "127.0.0.1:8081:8081"

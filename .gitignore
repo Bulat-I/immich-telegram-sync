@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+data/
+tmp/
+*.sqlite
+*.sqlite3
+*.session
+*.session-journal
+uploaded-assets.csv
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.DS_Store

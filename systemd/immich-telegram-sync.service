@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync Immich album to Telegram
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/immich-telegram-sync
+ExecStart=/usr/bin/docker compose run --rm immich-telegram-sync immich-telegram-sync once
