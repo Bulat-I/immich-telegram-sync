@@ -26,6 +26,7 @@ TELEGRAM_VIDEO_TARGET_BYTES = int(8.5 * 1024 * 1024)
 TELEGRAM_VIDEO_AUDIO_BITRATE = 128_000
 TELEGRAM_VIDEO_MIN_BITRATE = 650_000
 TELEGRAM_VIDEO_FULL_SIZE_BITRATE = 1_000_000
+TELEGRAM_VIDEO_LOW_BITRATE_MAX_SIDE = 720
 
 
 def prepare_for_telegram(asset: ImmichAsset, path: Path, video_transcode: str = "always") -> Path:
@@ -250,16 +251,17 @@ def ensure_video_size(source: Path, encoded: Path) -> Path:
     total_bitrate = int(TELEGRAM_VIDEO_TARGET_BYTES * 8 * 0.97 / duration)
     video_bitrate = total_bitrate - TELEGRAM_VIDEO_AUDIO_BITRATE
     if video_bitrate < TELEGRAM_VIDEO_MIN_BITRATE:
+        max_side = TELEGRAM_VIDEO_LOW_BITRATE_MAX_SIDE
         log.warning(
-            "Video %s is %.1f MiB; reaching the size target would require only %s Kbps, "
-            "so keeping the higher-quality normal encode",
+            "Video %s is %.1f MiB; reaching the size target requires only %s Kbps; "
+            "retrying with a smaller %s-pixel envelope to avoid oversized Telegram/iOS playback",
             encoded.name,
             encoded.stat().st_size / 1024 / 1024,
             max(0, video_bitrate // 1000),
+            max_side,
         )
-        return encoded
-
-    max_side = 1280 if video_bitrate >= TELEGRAM_VIDEO_FULL_SIZE_BITRATE else 960
+    else:
+        max_side = 1280 if video_bitrate >= TELEGRAM_VIDEO_FULL_SIZE_BITRATE else 960
     hdr_source = video_is_hdr(source)
     capped = encoded.with_name(f"{encoded.stem}.capped.mp4")
     log.info(
