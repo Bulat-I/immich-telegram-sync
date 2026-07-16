@@ -8,9 +8,12 @@ services:
       - /dev/dri:/dev/dri
     volumes:
       - ./data:/app/data
-      - ./tmp:/app/tmp
+      - ${HOST_TMP_DIR:-./tmp}:/app/tmp
     depends_on:
       - telegram-bot-api
+    networks:
+      - default
+      - immich-network
 
   telegram-bot-api:
     image: aiogram/telegram-bot-api:latest
@@ -27,3 +30,8 @@ services:
       - ./data/telegram-bot-api:/var/lib/telegram-bot-api
     ports:
       - "127.0.0.1:8081:8081"
+
+networks:
+  immich-network:
+    name: ${IMMICH_DOCKER_NETWORK:-immich_default}
+    external: true

@@ -7,7 +7,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
 from telegram import Update
+from telegram.error import NetworkError, RetryAfter, TimedOut
 from telegram.ext import Application, CommandHandler, ContextTypes, TypeHandler
 
 from .config import Config
@@ -15,6 +17,9 @@ from .state import StateStore
 from .sync import SyncService, seconds_until
 
 log = logging.getLogger(__name__)
+
+SYNC_RETRY_DELAYS_SECONDS = (5 * 60, 15 * 60, 30 * 60)
+TRANSIENT_HTTP_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 
 
 class ControlBot:
@@ -224,17 +229,57 @@ class ControlBot:
     async def _run_sync(self, reason: str, reply_chat_id: int | None = None) -> None:
         self.stop_event.clear()
         started = datetime.now(ZoneInfo(self.config.sync_timezone)).isoformat(timespec="seconds")
-        service = SyncService(self.config)
-        try:
-            result = await service.run_once(stop_event=self.stop_event)
-            self.last_result = result.summary_text(reason, started)
-        except Exception as exc:
-            log.exception("Sync failed")
-            self.last_result = f"{reason} sync failed: {exc}"
-        finally:
-            await service.close()
-            if reply_chat_id is not None:
-                await self.application.bot.send_message(reply_chat_id, self.last_result)
+        max_attempts = len(SYNC_RETRY_DELAYS_SECONDS) + 1
+
+        for attempt_index in range(max_attempts):
+            attempt = attempt_index + 1
+            retry_delay: int | None = None
+            service = SyncService(self.config)
+            try:
+                result = await service.run_once(stop_event=self.stop_event)
+                summary = result.summary_text(reason, started)
+                if attempt > 1:
+                    summary += f"\nRecovered after {attempt - 1} transient retry attempt(s)."
+                self.last_result = summary
+                break
+            except Exception as exc:
+                if (
+                    attempt_index < len(SYNC_RETRY_DELAYS_SECONDS)
+                    and is_transient_sync_error(exc)
+                    and not self.stop_event.is_set()
+                ):
+                    retry_delay = SYNC_RETRY_DELAYS_SECONDS[attempt_index]
+                    self.last_result = (
+                        f"{reason} sync hit a temporary network issue on attempt "
+                        f"{attempt}/{max_attempts}: {exc}; retrying in {retry_delay // 60} min"
+                    )
+                    log.warning(
+                        "Sync hit a temporary network issue on attempt %s/%s; retrying in %s seconds: %s",
+                        attempt,
+                        max_attempts,
+                        retry_delay,
+                        exc,
+                    )
+                else:
+                    log.exception("Sync failed")
+                    self.last_result = f"{reason} sync failed: {exc}"
+                    break
+            finally:
+                await service.close()
+
+            if retry_delay is not None:
+                try:
+                    await asyncio.wait_for(self.stop_event.wait(), timeout=retry_delay)
+                    self.last_result = (
+                        f"{reason} sync stopped during retry backoff; "
+                        f"last status: {self.last_result}"
+                    )
+                    break
+                except TimeoutError:
+                    continue
+
+        if reply_chat_id is not None:
+            await self.application.bot.send_message(reply_chat_id, self.last_result)
 
     async def _require_admin(self, update: Update) -> bool:
         user = update.effective_user
@@ -302,3 +347,20 @@ def normalize_chat_id(value: str) -> str | int:
     if stripped.startswith("@"):
         return stripped
     return f"@{stripped}"
+
+
+def is_transient_sync_error(exc: BaseException) -> bool:
+    if isinstance(
+        exc,
+        (httpx.TimeoutException, httpx.TransportError, NetworkError, TimedOut, RetryAfter),
+    ):
+        return True
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in TRANSIENT_HTTP_STATUS_CODES
+
+    cause = exc.__cause__ or exc.__context__
+    if cause and cause is not exc:
+        return is_transient_sync_error(cause)
+
+    return False

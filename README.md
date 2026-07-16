@@ -12,6 +12,7 @@ Telegram media groups support 2-10 media items. If more than 10 new assets appea
 - SQLite state with Immich asset IDs, Telegram message IDs, Telegram file IDs, and message links
 - Backfill mode with date-based archive captions
 - Daily loop mode, defaulting to `06:00 Europe/Madrid`
+- Retry/backoff for temporary Immich, Telegram, or network outages during a sync
 - Docker Compose deployment
 
 For a cautious first run, keep `MAX_ASSETS_PER_RUN=10`, run a real one-shot sync, confirm the channel output looks right, then raise the limit to `50` or `100`. After the initial backfill is done, set `SYNC_MODE=daily` and `MAX_ASSETS_PER_RUN=0`.
@@ -40,6 +41,19 @@ docker compose run --rm immich-telegram-sync immich-telegram-sync once
 ```
 
 After that, leave the service running. It will sync daily at `SYNC_TIME`.
+
+## Immich Network Mode
+
+The default Compose file attaches the worker to Immich's Docker network. This lets the bot talk to Immich directly inside Docker:
+
+```dotenv
+IMMICH_BASE_URL=http://immich_server:2283
+IMMICH_DOCKER_NETWORK=immich_default
+```
+
+This avoids public DNS, proxy, or router hairpin issues during scheduled syncs. If your Immich Compose project uses a different network name, set `IMMICH_DOCKER_NETWORK` accordingly.
+
+If you prefer to use a public Immich URL instead, set `IMMICH_BASE_URL` to that URL and adjust the Compose network stanza for your deployment.
 
 ## Telegram Control Bot
 
@@ -153,4 +167,4 @@ cd ~/immich-telegram-sync
 docker compose up -d --build
 ```
 
-If you already have a larger Compose file for Immich, this service can remain separate. Docker networks are not required because the worker talks to the public Immich URL.
+If you already have a larger Compose file for Immich, this service can remain separate. Keep `IMMICH_DOCKER_NETWORK` pointed at the external Docker network that contains the Immich server container, or edit the Compose networking if you intentionally use a public Immich URL instead.
