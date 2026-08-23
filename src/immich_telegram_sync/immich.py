@@ -10,6 +10,8 @@ import httpx
 
 log = logging.getLogger(__name__)
 
+ALBUM_SEARCH_PAGE_SIZE = 500
+
 
 @dataclass(frozen=True)
 class ImmichAsset:
@@ -47,9 +49,66 @@ class ImmichClient:
         response = await self.client.get(f"/albums/{album_id}")
         response.raise_for_status()
         album = response.json()
-        assets = album.get("assets", [])
+
+        assets = album.get("assets")
+        if assets is None:
+            asset_count = album.get("assetCount")
+            assets = await self._search_album_assets(
+                album_id,
+                asset_count if isinstance(asset_count, int) else None,
+            )
+
         parsed = [self._parse_asset(asset) for asset in assets]
         return sorted(parsed, key=lambda asset: asset.created_at or "")
+
+    async def _search_album_assets(
+        self, album_id: str, expected_count: int | None
+    ) -> list[dict[str, Any]]:
+        """Return all assets for an album on Immich v3+.
+
+        Immich v2 embedded album assets in GET /albums/{id}. Immich v3 returns
+        album metadata there, with assetCount but without the asset list. The
+        metadata search endpoint can filter by album id, but its reported total
+        is page-local on the currently deployed v3.0 instance, so page until the
+        response contains fewer items than requested.
+        """
+
+        assets: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        page = 1
+        while True:
+            response = await self.client.post(
+                "/search/metadata",
+                json={
+                    "albumIds": [album_id],
+                    "page": page,
+                    "size": ALBUM_SEARCH_PAGE_SIZE,
+                },
+            )
+            response.raise_for_status()
+            payload = response.json()
+            page_assets = payload.get("assets", {}).get("items", [])
+            if not page_assets:
+                break
+            for asset in page_assets:
+                asset_id = asset.get("id")
+                if isinstance(asset_id, str) and asset_id in seen_ids:
+                    continue
+                if isinstance(asset_id, str):
+                    seen_ids.add(asset_id)
+                assets.append(asset)
+            if len(page_assets) < ALBUM_SEARCH_PAGE_SIZE:
+                break
+            page += 1
+
+        if expected_count is not None and expected_count != len(assets):
+            log.warning(
+                "Album %s reported %s asset(s), but search returned %s",
+                album_id,
+                expected_count,
+                len(assets),
+            )
+        return assets
 
     async def download_asset(
         self,
