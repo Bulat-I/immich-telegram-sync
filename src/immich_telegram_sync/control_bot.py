@@ -8,7 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
-from telegram import Update
+from telegram import ReplyParameters, Update
 from telegram.error import NetworkError, RetryAfter, TimedOut
 from telegram.ext import Application, CommandHandler, ContextTypes, TypeHandler
 
@@ -198,28 +198,20 @@ class ControlBot:
                     "Пост с наибольшим количеством реакций на этой неделе: "
                     f"{winner.reactions}"
                 ),
+                reply_parameters=ReplyParameters(
+                    message_id=winner.message_ids[0],
+                    allow_sending_without_reply=False,
+                ),
             )
-            try:
-                copied = await self.application.bot.copy_messages(
-                    chat_id=normalize_chat_id(self.config.telegram_channel_id),
-                    from_chat_id=normalize_chat_id(self.config.telegram_channel_id),
-                    message_ids=winner.message_ids,
-                )
-            except Exception:
-                await self.application.bot.delete_message(
-                    chat_id=normalize_chat_id(self.config.telegram_channel_id),
-                    message_id=announcement.message_id,
-                )
-                raise
             state.record_weekly_repost(
                 period_start,
                 period_end,
                 winner,
                 announcement.message_id,
-                [message.message_id for message in copied],
+                [],
             )
             log.info(
-                "Reposted weekly winner %s with %s reaction(s)",
+                "Announced weekly winner %s with %s reaction(s)",
                 winner.group_key,
                 winner.reactions,
             )

@@ -20,7 +20,10 @@ TELEGRAM_PHOTO_MAX_DIMENSION_SUM = 10_000
 TELEGRAM_PHOTO_TARGET_DIMENSION_SUM = 9_900
 TELEGRAM_PHOTO_MAX_ASPECT_RATIO = 20
 PHOTO_QUALITY_STEPS = (92, 88, 84, 80, 76, 72, 68)
-PHOTO_MAX_SIDE_STEPS = (4096, 3600, 3200, 2800, 2400, 2000)
+# Keep photos inside the compatibility envelope of the local Telegram Bot API.
+# It can reject a small number of valid high-resolution camera JPEGs with
+# image_process_failed even after a metadata-free re-encode.
+PHOTO_MAX_SIDE_STEPS = (2000, 1800, 1600, 1400, 1200)
 TELEGRAM_VIDEO_MAX_BYTES = 9 * 1024 * 1024
 TELEGRAM_VIDEO_TARGET_BYTES = int(8.5 * 1024 * 1024)
 TELEGRAM_VIDEO_AUDIO_BITRATE = 128_000
@@ -52,43 +55,42 @@ def convert_heic_to_jpeg(asset: ImmichAsset, path: Path) -> Path:
     log.info("Converting HEIC/HEIF image %s to %s", path.name, target.name)
     with Image.open(path) as image:
         image = normalize_image(image)
-        image.save(target, "JPEG", quality=92, optimize=True)
+        image.save(target, "JPEG", quality=92, optimize=False, progressive=False, subsampling=2)
     return target
 
 
 def ensure_photo_size(path: Path) -> Path:
     with Image.open(path) as image:
-        image = normalize_image(image)
-        dimension_sum = sum(image.size)
-        aspect_ratio = max(image.size) / min(image.size)
-        oversized = path.stat().st_size > TELEGRAM_PHOTO_MAX_BYTES
-        invalid_dimensions = (
-            dimension_sum > TELEGRAM_PHOTO_MAX_DIMENSION_SUM
-            or aspect_ratio > TELEGRAM_PHOTO_MAX_ASPECT_RATIO
-        )
-        if not oversized and not invalid_dimensions:
-            return path
-
+        image = ensure_even_dimensions(fit_telegram_photo_dimensions(normalize_image(image)))
         target = path.with_suffix(".telegram.jpg")
         log.info(
-            "Photo %s is %.1f MB at %sx%s; recompressing to fit Telegram limits",
+            "Normalizing photo %s for Telegram at %sx%s",
             path.name,
-            path.stat().st_size / 1024 / 1024,
             image.width,
             image.height,
         )
-        image = fit_telegram_photo_dimensions(image)
         original = image.copy()
+        # Use a conservative long edge: the local Bot API has rejected a few
+        # metadata-free camera JPEGs at larger sizes with image_process_failed.
         for max_side in PHOTO_MAX_SIDE_STEPS:
-            candidate = resize_to_max_side(original, max_side)
+            candidate = ensure_even_dimensions(resize_to_max_side(original, max_side))
             for quality in PHOTO_QUALITY_STEPS:
-                candidate.save(target, "JPEG", quality=quality, optimize=True)
+                candidate.save(
+                    target,
+                    "JPEG",
+                    quality=quality,
+                    # Standard Huffman tables are accepted more consistently by
+                    # the local Bot API than per-image optimized tables.
+                    optimize=False,
+                    progressive=False,
+                    subsampling=2,
+                )
                 if (
                     target.stat().st_size <= TELEGRAM_PHOTO_TARGET_BYTES
                     and photo_dimensions_are_valid(candidate.size)
                 ):
                     log.info(
-                        "Prepared %s as %s at max side %s, quality %s, %.1f MB",
+                        "Prepared %s as Telegram-safe JPEG %s at max side %s, quality %s, %.1f MB",
                         path.name,
                         target.name,
                         max_side,
@@ -98,6 +100,17 @@ def ensure_photo_size(path: Path) -> Path:
                     return target
 
     raise ValueError(f"Could not reduce {path.name} below Telegram photo size limit")
+
+
+def ensure_even_dimensions(image: Image.Image) -> Image.Image:
+    """Telegram's image processor is more reliable with even JPEG dimensions."""
+    width = image.width - image.width % 2
+    height = image.height - image.height % 2
+    if width <= 0 or height <= 0:
+        raise ValueError("Image dimensions must be at least 2 pixels")
+    if (width, height) == image.size:
+        return image
+    return image.resize((width, height), Image.Resampling.LANCZOS)
 
 
 def fit_telegram_photo_dimensions(image: Image.Image) -> Image.Image:

@@ -13,6 +13,7 @@ Telegram media groups support 2-10 media items. If more than 10 new assets appea
 - Backfill mode with date-based archive captions
 - Daily loop mode, defaulting to `06:00 Europe/Madrid`
 - Retry/backoff for temporary Immich, Telegram, or network outages during a sync
+- Weekly reaction-winner announcement that replies to the original winning post
 - Docker Compose deployment
 
 For a cautious first run, keep `MAX_ASSETS_PER_RUN=10`, run a real one-shot sync, confirm the channel output looks right, then raise the limit to `50` or `100`. After the initial backfill is done, set `SYNC_MODE=daily` and `MAX_ASSETS_PER_RUN=0`.
